@@ -1,5 +1,6 @@
 package com.pulsos.medicina.service;
 
+
 import com.pulsos.medicina.model.Consulta;
 import com.pulsos.medicina.model.DocumentoAdjunto;
 import com.pulsos.medicina.model.Paciente;
@@ -29,16 +30,26 @@ public class PacienteService {
     private final DocumentoRepository docRepo;
     private final ConsultaRepository consultaRepo;
 
-    private final Path uploadDir = Paths.get("uploads");
+    private final Path uploadDir;
+    private final R2StorageService r2StorageService;
 
     public PacienteService(
             PacienteRepository pacienteRepo,
             DocumentoRepository docRepo,
-            ConsultaRepository consultaRepo) {
+            ConsultaRepository consultaRepo,
+            R2StorageService r2StorageService,
+            @org.springframework.beans.factory.annotation.Value(
+                "${app.upload.dir:uploads}"
+            ) String uploadPath) {
+
+        this.uploadDir = Paths.get(uploadPath)
+                .toAbsolutePath()
+                .normalize();
 
         this.pacienteRepo = pacienteRepo;
         this.docRepo = docRepo;
         this.consultaRepo = consultaRepo;
+        this.r2StorageService = r2StorageService;
 
         try {
             Files.createDirectories(uploadDir);
@@ -128,9 +139,8 @@ public class PacienteService {
 
                                     for (String nombre : archivos) {
                                         try {
-                                            Files.deleteIfExists(
-                                                    uploadDir.resolve(nombre)
-                                            );
+                                            r2StorageService.eliminar(nombre);
+                                            Files.deleteIfExists(uploadDir.resolve(nombre));
                                         } catch (IOException e) {
                                             System.err.println(
                                                     "No se pudo eliminar el archivo: "
@@ -150,6 +160,12 @@ public class PacienteService {
 
         Paciente paciente = buscarPorId(pacienteId);
 
+        if (consulta.getFecha() == null) {
+            throw new IllegalArgumentException("La fecha es obligatoria");
+        }
+        if (consulta.getFecha().isAfter(java.time.LocalDateTime.now())) {
+            throw new IllegalArgumentException("La fecha no puede ser futura");
+        }
         consulta.setPaciente(paciente);
 
         consultaRepo.save(consulta);
@@ -185,6 +201,13 @@ public class PacienteService {
             );
         }
 
+        if (datos.getFecha() == null) {
+            throw new IllegalArgumentException("La fecha es obligatoria");
+        }
+        if (datos.getFecha().isAfter(java.time.LocalDateTime.now())) {
+            throw new IllegalArgumentException("La fecha no puede ser futura");
+        }
+        consulta.setFecha(datos.getFecha());
         consulta.setMedicoTratante(datos.getMedicoTratante());
         consulta.setMatriculaMedico(datos.getMatriculaMedico());
         consulta.setMotivo(datos.getMotivo());
@@ -231,13 +254,26 @@ public class PacienteService {
             MultipartFile file,
             String tipo,
             String descripcion,
-            String usuario) throws IOException {
+            String usuario,
+            Long consultaId) throws IOException {
 
         if (file.isEmpty()) {
             return;
         }
 
         Paciente paciente = buscarPorId(pacienteId);
+
+        Consulta consultaAsociada = null;
+
+        if (consultaId != null) {
+            consultaAsociada = buscarConsultaPorId(consultaId);
+
+            if (!consultaAsociada.getPaciente().getId().equals(pacienteId)) {
+                throw new IllegalArgumentException(
+                    "La consulta seleccionada no pertenece al paciente"
+                );
+            }
+        }
 
         String originalName = file.getOriginalFilename();
 
@@ -254,14 +290,7 @@ public class PacienteService {
         String storedName =
                 UUID.randomUUID() + extension;
 
-        Path targetPath =
-                this.uploadDir.resolve(storedName);
-
-        Files.copy(
-                file.getInputStream(),
-                targetPath,
-                StandardCopyOption.REPLACE_EXISTING
-        );
+        r2StorageService.subir(storedName, file);
 
         DocumentoAdjunto adjunto =
                 new DocumentoAdjunto();
@@ -287,34 +316,36 @@ public class PacienteService {
         );
 
         adjunto.setPaciente(paciente);
+        adjunto.setConsulta(consultaAsociada);
 
         docRepo.save(adjunto);
     }
 
-    public Resource cargarArchivoComoRecurso(
-            String storedName) {
+    public Resource cargarArchivoComoRecurso(String storedName) {
+
+        Resource remoto = r2StorageService.descargar(storedName);
+
+        if (remoto != null) {
+            return remoto;
+        }
 
         try {
+            Path filePath = uploadDir.resolve(storedName).normalize();
 
-            Path filePath =
-                    this.uploadDir
-                            .resolve(storedName)
-                            .normalize();
-
-            Resource resource =
-                    new UrlResource(filePath.toUri());
-
-            if (resource.exists() && resource.isReadable()) {
-                return resource;
+            if (!filePath.startsWith(uploadDir)) {
+                throw new RuntimeException("Nombre de archivo no valido");
             }
 
-            throw new RuntimeException("Archivo no legible");
+            Resource local = new UrlResource(filePath.toUri());
+
+            if (local.exists() && local.isReadable()) {
+                return local;
+            }
+
+            throw new RuntimeException("Archivo no encontrado en R2 ni en disco");
 
         } catch (MalformedURLException e) {
-
-            throw new RuntimeException(
-                    "Ruta no válida", e
-            );
+            throw new RuntimeException("Ruta no valida", e);
         }
     }
 
@@ -330,18 +361,14 @@ public class PacienteService {
 
     public void eliminarDocumento(Long docId) {
 
-        DocumentoAdjunto doc =
-                buscarDocumentoPorId(docId);
+        DocumentoAdjunto doc = buscarDocumentoPorId(docId);
+
+        r2StorageService.eliminar(doc.getNombreArchivoAlmacenado());
 
         try {
-
-            Path file =
-                    this.uploadDir.resolve(
-                            doc.getNombreArchivoAlmacenado()
-                    );
-
-            Files.deleteIfExists(file);
-
+            Files.deleteIfExists(
+                uploadDir.resolve(doc.getNombreArchivoAlmacenado())
+            );
         } catch (Exception ignored) {
         }
 

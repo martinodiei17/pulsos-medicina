@@ -23,6 +23,12 @@ public class DocumentoAdjunto {
     @JoinColumn(name = "paciente_id")
     private Paciente paciente;
 
+    // Relacion opcional: los documentos anteriores
+    // pueden continuar sin consulta asociada.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "consulta_id", nullable = true)
+    private Consulta consulta;
+
     public DocumentoAdjunto() {}
 
     public boolean isImage() {
@@ -60,4 +66,10 @@ public class DocumentoAdjunto {
     public void setFechaCarga(LocalDateTime fechaCarga) { this.fechaCarga = fechaCarga; }
     public Paciente getPaciente() { return paciente; }
     public void setPaciente(Paciente paciente) { this.paciente = paciente; }
+
+    public Consulta getConsulta() { return consulta; }
+
+    public void setConsulta(Consulta consulta) {
+        this.consulta = consulta;
+    }
 }

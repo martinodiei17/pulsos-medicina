@@ -2,6 +2,7 @@ package com.pulsos.medicina.model;
 
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
+import org.springframework.format.annotation.DateTimeFormat;
 
 @Entity
 @Table(name = "consultas")
@@ -10,6 +11,7 @@ public class Consulta {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @DateTimeFormat(pattern = "yyyy-MM-dd'T'HH:mm")
     private LocalDateTime fecha = LocalDateTime.now();
 
     @Column(columnDefinition = "TEXT")

@@ -629,6 +629,22 @@
                     </div>
                 </div>
 
+                <div style="margin-bottom:15px;">
+                    <label class="info-label" for="fechaConsulta">
+                        Fecha y hora de atención *
+                    </label>
+                    <input id="fechaConsulta"
+                           type="datetime-local"
+                           th:field="*{fecha}"
+                           class="custom-text-input"
+                           style="max-width:280px"
+                           required>
+                    <small style="display:block; margin-top:5px;">
+                        Puede registrar una consulta anterior o modificar
+                        la fecha de una evolución existente.
+                    </small>
+                </div>
+
                 <label class="info-label">Diagnóstico e Impresión Clínica</label>
                 <textarea th:field="*{diagnostico}" rows="2" placeholder="Diagnóstico presuntivo o de certeza..."></textarea>
 
@@ -702,12 +718,22 @@
                             <option value="OTRO">📁 Otro Informe</option>
                         </select>
 
+                        <!-- Consulta a la que pertenecen los estudios -->
+                        <select name="consultaId" class="custom-select">
+                            <option value="">Sin consulta asociada</option>
+                            <option th:each="c : ${consultas}"
+                                    th:value="${c.id}"
+                                    th:text="${#temporals.format(c.fecha, 'dd/MM/yyyy HH:mm') + ' - ' + (c.motivo != null ? c.motivo : 'Consulta médica')}">
+                                Consulta
+                            </option>
+                        </select>
+
                         <!-- 2. Descripción opcional -->
                         <input type="text" name="descripcion" class="custom-text-input" placeholder="Descripción (ej. Placa Tórax F/P)">
 
                         <!-- 3. Botón Elegante de Selección de Archivo -->
                         <div class="file-upload-wrapper">
-                            <input type="file" name="archivo" id="estudioFileInput" required onchange="actualizarNombreArchivo(this)">
+                            <input type="file" name="archivo" id="estudioFileInput" multiple required onchange="actualizarNombreArchivo(this)">
                             <span class="file-label-text" id="fileLabelDisplay">Seleccionar archivo...</span>
                             <span class="file-custom-btn">📁 Examinar</span>
                         </div>
@@ -720,8 +746,38 @@
                 </form>
             </div>
 
-            <div class="docs-grid" th:if="${not #lists.isEmpty(adjuntos)}">
-                <div class="doc-card" th:each="doc : ${adjuntos}">
+            <div th:if="${not #lists.isEmpty(adjuntos)}">
+
+                <div th:each="grupo : ${documentosPorConsulta}"
+                     style="margin-top:24px;">
+
+                    <div style="padding:12px 15px;
+                                background:var(--arena-claro,#f5f5f2);
+                                border-left:4px solid #50745B;
+                                border-radius:6px;">
+
+                        <strong th:if="${grupo.key == 0}">
+                            Documentos generales / históricos
+                        </strong>
+
+                        <strong th:if="${grupo.key != 0}"
+                                th:text="${'Consulta del ' +
+                                    #temporals.format(
+                                        grupo.value[0].consulta.fecha,
+                                        'dd/MM/yyyy HH:mm'
+                                    )}">
+                            Consulta médica
+                        </strong>
+                    </div>
+
+                    <div class="docs-grid">
+                <div class="doc-card"
+                     th:each="doc : ${grupo.value}"
+                     th:attr="data-doc-id=${doc.id},
+                              data-doc-name=${doc.nombreArchivoOriginal},
+                              data-doc-image=${doc.isImage()},
+                              data-doc-date=${#temporals.format(doc.fechaCarga, 'dd/MM/yyyy HH:mm')},
+                              data-consulta-id=${doc.consulta != null ? doc.consulta.id : 0}">
                     <div class="doc-preview-box"
                          th:onclick="abrirVisor([[${doc.id}]], [[${doc.nombreArchivoOriginal}]], [[${doc.isImage()}]], [[${doc.isPdf()}]])">
 
@@ -765,6 +821,8 @@
                                 ✖
                             </a>
                         </div>
+                    </div>
+                </div>
                     </div>
                 </div>
             </div>
@@ -860,6 +918,11 @@
         </div>
         <div class="modal-controls">
             <div id="imageTools" style="display: flex; gap: 8px;">
+                <button class="tool-btn" onclick="navegarImagen(-1)">❮ Anterior</button>
+                <span id="viewerCounter"
+                      style="color:white;align-self:center;font-size:0.8rem;">
+                </span>
+                <button class="tool-btn" onclick="navegarImagen(1)">Siguiente ❯</button>
                 <button class="tool-btn" onclick="zoomIn()">➕ Zoom</button>
                 <button class="tool-btn" onclick="zoomOut()">➖ Zoom</button>
                 <button class="tool-btn" onclick="rotateImage()">🔄 Rotar</button>
@@ -880,7 +943,9 @@
     function actualizarNombreArchivo(input) {
         const label = document.getElementById('fileLabelDisplay');
         if (input.files && input.files.length > 0) {
-            label.innerText = '📎 ' + input.files[0].name;
+            label.innerText = input.files.length === 1
+                ? '📎 ' + input.files[0].name
+                : '📎 ' + input.files.length + ' archivos seleccionados';
             label.style.color = '#2D342D';
             label.style.fontWeight = '500';
         } else {
@@ -888,6 +953,43 @@
             label.style.color = '#6C756C';
             label.style.fontWeight = 'normal';
         }
+    }
+
+    let imagenesGaleria = [];
+    let indiceImagenActual = -1;
+
+    function cargarGaleria() {
+        imagenesGaleria = Array.from(
+            document.querySelectorAll('.doc-card[data-doc-image="true"]')
+        ).map(card => ({
+            id: Number(card.dataset.docId),
+            nombre: card.dataset.docName,
+            fecha: card.dataset.docDate,
+            consultaId: card.dataset.consultaId
+        }));
+    }
+
+    function navegarImagen(direccion) {
+        if (indiceImagenActual < 0) return;
+
+        const actual = imagenesGaleria[indiceImagenActual];
+
+        const grupo = imagenesGaleria.filter(
+            doc => doc.consultaId === actual.consultaId
+        );
+
+        if (grupo.length < 2) return;
+
+        const indiceGrupo = grupo.findIndex(
+            doc => doc.id === actual.id
+        );
+
+        const siguiente = grupo[
+            (indiceGrupo + direccion + grupo.length) % grupo.length
+        ];
+
+        const doc = siguiente;
+        abrirVisor(doc.id, doc.nombre, true, false);
     }
 
     let currentZoom = 1;
@@ -900,6 +1002,26 @@
         const img = document.getElementById('modalImg');
         const frame = document.getElementById('modalFrame');
         const imageTools = document.getElementById('imageTools');
+
+        cargarGaleria();
+
+        indiceImagenActual = isImage
+            ? imagenesGaleria.findIndex(doc => doc.id === Number(docId))
+            : -1;
+
+        const counter = document.getElementById('viewerCounter');
+        if (indiceImagenActual >= 0) {
+            const actual = imagenesGaleria[indiceImagenActual];
+            const grupo = imagenesGaleria.filter(
+                doc => doc.consultaId === actual.consultaId
+            );
+            const posicion = grupo.findIndex(
+                doc => doc.id === actual.id
+            );
+            counter.innerText = (posicion + 1) + ' de ' + grupo.length;
+        } else {
+            counter.innerText = '';
+        }
 
         title.innerText = fileName;
         resetTransforms();
@@ -986,8 +1108,15 @@
     }
 
     document.addEventListener('keydown', function(event) {
+        const modal = document.getElementById('clinicaViewerModal');
+        if (!modal.classList.contains('modal-active')) return;
+
         if (event.key === 'Escape') {
             cerrarVisor();
+        } else if (event.key === 'ArrowLeft') {
+            navegarImagen(-1);
+        } else if (event.key === 'ArrowRight') {
+            navegarImagen(1);
         }
     });
 </script>

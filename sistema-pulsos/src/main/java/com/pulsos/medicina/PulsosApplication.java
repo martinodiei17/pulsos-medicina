@@ -15,7 +15,6 @@ import java.util.Set;
 import java.util.UUID;
 
 @SpringBootApplication
-@EnableScheduling
 public class PulsosApplication {
 
 	public static void main(String[] args) {

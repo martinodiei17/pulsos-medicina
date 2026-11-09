@@ -121,12 +121,61 @@ public class PacienteController {
         consulta.setMatriculaMedico(profesional.getMatricula());
     }
 
+    /**
+     * Prepara los documentos agrupados por consulta.
+     * La clave 0 representa documentos sin consulta asociada.
+     */
+    private void cargarGruposAdjuntos(Long pacienteId, Model model) {
+        java.util.List<com.pulsos.medicina.model.DocumentoAdjunto> adjuntos =
+                pacienteService.listarAdjuntosPorPaciente(pacienteId);
+
+        java.util.Map<Long, java.util.List<com.pulsos.medicina.model.DocumentoAdjunto>>
+                documentosPorConsulta = new java.util.LinkedHashMap<>();
+
+        java.util.List<com.pulsos.medicina.model.Consulta> consultas =
+                pacienteService.listarConsultasPorPaciente(pacienteId);
+
+        // Primero las consultas, ordenadas por fecha descendente.
+        for (com.pulsos.medicina.model.Consulta consulta : consultas) {
+            java.util.List<com.pulsos.medicina.model.DocumentoAdjunto> documentos =
+                    new java.util.ArrayList<>();
+
+            for (com.pulsos.medicina.model.DocumentoAdjunto doc : adjuntos) {
+                if (doc.getConsulta() != null
+                        && consulta.getId().equals(doc.getConsulta().getId())) {
+                    documentos.add(doc);
+                }
+            }
+
+            if (!documentos.isEmpty()) {
+                documentosPorConsulta.put(consulta.getId(), documentos);
+            }
+        }
+
+        // Los documentos anteriores, sin consulta, quedan al final.
+        java.util.List<com.pulsos.medicina.model.DocumentoAdjunto> generales =
+                new java.util.ArrayList<>();
+
+        for (com.pulsos.medicina.model.DocumentoAdjunto doc : adjuntos) {
+            if (doc.getConsulta() == null) {
+                generales.add(doc);
+            }
+        }
+
+        if (!generales.isEmpty()) {
+            documentosPorConsulta.put(0L, generales);
+        }
+
+        model.addAttribute("adjuntos", adjuntos);
+        model.addAttribute("documentosPorConsulta", documentosPorConsulta);
+    }
+
     @GetMapping("/{id}")
     public String verHistoriaClinica(@PathVariable Long id, Model model, Authentication auth) {
         Paciente paciente = pacienteService.buscarPorId(id);
         model.addAttribute("paciente", paciente);
         model.addAttribute("consultas", pacienteService.listarConsultasPorPaciente(id));
-        model.addAttribute("adjuntos", pacienteService.listarAdjuntosPorPaciente(id));
+        cargarGruposAdjuntos(id, model);
         model.addAttribute("nuevaConsulta", new Consulta());
         model.addAttribute("consultaEditando", null);
         cargarProfesionales(model, auth, null);
@@ -143,7 +192,7 @@ public class PacienteController {
         }
         model.addAttribute("paciente", paciente);
         model.addAttribute("consultas", pacienteService.listarConsultasPorPaciente(id));
-        model.addAttribute("adjuntos", pacienteService.listarAdjuntosPorPaciente(id));
+        cargarGruposAdjuntos(id, model);
         model.addAttribute("nuevaConsulta", consulta);
         model.addAttribute("consultaEditando", consulta);
         cargarProfesionales(model, auth, consulta);
@@ -184,13 +233,22 @@ public class PacienteController {
 
     @PostMapping("/{id}/adjuntos")
     public String subirDocumento(@PathVariable Long id,
-                                 @RequestParam("archivo") MultipartFile archivo,
+                                 @RequestParam("archivo") MultipartFile[] archivos,
                                  @RequestParam("tipo") String tipo,
                                  @RequestParam(value = "descripcion", required = false) String descripcion,
+                                 @RequestParam(value = "consultaId", required = false) Long consultaId,
                                  Authentication auth) {
         try {
             String usuario = auth != null ? auth.getName() : "Médico";
-            pacienteService.adjuntarArchivo(id, archivo, tipo, descripcion, usuario);
+            if (archivos != null) {
+                for (MultipartFile archivo : archivos) {
+                    if (archivo != null && !archivo.isEmpty()) {
+                        pacienteService.adjuntarArchivo(
+                            id, archivo, tipo, descripcion, usuario, consultaId
+                        );
+                    }
+                }
+            }
         } catch (Exception e) {
             e.printStackTrace();
         }
